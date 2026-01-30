@@ -1,14 +1,9 @@
 # Python
 __pycache__/
 *.pyc
-*.pyo
-*.pyd
-venv/
+rag_env/
 .env
 
-# Data artifacts (generated)
-data/faiss.index
-
 # OS
-.DS_Store
 Thumbs.db
+.DS_Store

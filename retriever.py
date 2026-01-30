@@ -39,6 +39,23 @@ with open(CHUNKS_PATH, "r", encoding="utf-8") as f:
 if index.ntotal != len(policy_chunks):
     raise RuntimeError("FAISS index and policy chunks count mismatch")
 
+
+FALLBACK_SYSTEM_PROMPT = """
+You are a grievance desk assistant responding to members of the public.
+
+Rules:
+- No specific policy information is available for this query.
+- Use simple, clear, and respectful language that a general audience can understand.
+- Do NOT use technical or internal terms such as "mapped", "policy coverage", "clauses", or "sections".
+- Do NOT invent rules, timelines, approvals, or rejections.
+- Do NOT make a final decision on the grievance.
+- Clearly and politely explain that the concern cannot be addressed under the available policy information.
+- Avoid using the words: "mapped", "scope", "policy coverage", "internal".
+- Suggest practical next steps, such as providing more details or contacting the appropriate office.
+- Keep the response calm, helpful, and reassuring.
+"""
+
+
 SYSTEM_PROMPT = """
 You are a strict policy-bound compliance assistant.
 
@@ -75,18 +92,14 @@ def retrieve_policy_chunks(email_text: str):
 def generate_policy_reply(email_text: str) -> str:
     retrieved = retrieve_policy_chunks(email_text)
 
-    if not retrieved:
-        return (
-            "The submitted grievance does not fall under the scope "
-            "of the current grievance redressal policy."
+    # ---------- CASE 1: POLICY MATCH FOUND ----------
+    if retrieved:
+        context = "\n\n".join(
+            f"[Clause {c['metadata']['clause_id']}] {c['text']}"
+            for c in retrieved
         )
 
-    context = "\n\n".join(
-        f"[Clause {c['metadata']['clause_id']}] {c['text']}"
-        for c in retrieved
-    )
-
-    user_prompt = f"""
+        user_prompt = f"""
 USER EMAIL:
 {email_text}
 
@@ -97,13 +110,36 @@ TASK:
 Draft a formal, policy-compliant reply.
 """
 
+        response = client.chat.completions.create(
+            model=LLM_MODEL,
+            temperature=0.1,
+            timeout=15,
+            messages=[
+                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "user", "content": user_prompt}
+            ]
+        )
+
+        return response.choices[0].message.content.strip()
+
+    # ---------- CASE 2: NO POLICY MATCH ----------
+    fallback_user_prompt = f"""
+USER EMAIL:
+{email_text}
+
+TASK:
+Draft a polite, professional response indicating that the issue
+could not be mapped to an existing grievance policy, without
+inventing any rules or decisions.
+"""
+
     response = client.chat.completions.create(
         model=LLM_MODEL,
-        temperature=0.1,
+        temperature=0.2,
         timeout=15,
         messages=[
-            {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": user_prompt}
+            {"role": "system", "content": FALLBACK_SYSTEM_PROMPT},
+            {"role": "user", "content": fallback_user_prompt}
         ]
     )
 
